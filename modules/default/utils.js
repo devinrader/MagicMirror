@@ -1,3 +1,5 @@
+/* global luxon */
+
 /**
  * A function to make HTTP requests via the server to avoid CORS-errors.
  * @param {string} url the url to fetch from
@@ -146,28 +148,42 @@ const getHeadersFromResponse = (expectedResponseHeaders, response) => {
  * @returns {string} The formatted time string
  */
 const formatTime = (config, time) => {
-	let date = moment(time);
+	let date = luxon.DateTime.fromJSDate(time);
 
 	if (config.timezone) {
-		date = date.tz(config.timezone);
+		date = date.setZone(config.timezone);
 	}
 
 	if (config.timeFormat !== 24) {
 		if (config.showPeriod) {
 			if (config.showPeriodUpper) {
-				return date.format("h:mm A");
+				return date.toFormat("h:mm a").toUpperCase();
 			} else {
-				return date.format("h:mm a");
+				return date.toFormat("h:mm a");
 			}
 		} else {
-			return date.format("h:mm");
+			return date.toFormat("h:mm");
 		}
 	}
 
-	return date.format("HH:mm");
+	return date.toFormat("HH:mm");
+};
+
+/**
+ * Get the week number using ISO 8601 standard
+ * @param {Date} date The date to get the week number for (defaults to current date)
+ * @returns {number} The week number
+ */
+const getWeekNumber = (date = new Date()) => {
+	const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+	const dayNum = d.getUTCDay() || 7;
+	d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+	const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+	return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
 };
 
 if (typeof module !== "undefined") module.exports = {
 	performWebRequest,
-	formatTime
+	formatTime,
+	getWeekNumber
 };

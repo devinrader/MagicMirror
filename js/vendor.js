@@ -1,4 +1,5 @@
 const vendor = {
+	"luxon.js": "node_modules/luxon/build/global/luxon.min.js",
 	"moment.js": "node_modules/moment/min/moment-with-locales.js",
 	"moment-timezone.js": "node_modules/moment-timezone/builds/moment-timezone-with-data.js",
 	"weather-icons.css": "node_modules/weathericons/css/weather-icons.css",

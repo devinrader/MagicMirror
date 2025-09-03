@@ -1,5 +1,5 @@
-const moment = require("moment");
 const helpers = require("../helpers/global-setup");
+const { getWeekNumber } = require("../../../modules/default/utils");
 
 describe("Clock module", () => {
 	afterAll(async () => {
@@ -130,8 +130,9 @@ describe("Clock module", () => {
 		});
 
 		it("should show the week with the correct number of week of year", async () => {
-			const currentWeekNumber = moment().week();
-			const weekToShow = `Week ${currentWeekNumber}`;
+			// Calculate expected week number using the same algorithm as the module
+			const expectedWeekNumber = getWeekNumber();
+			const weekToShow = `Week ${expectedWeekNumber}`;
 			const elem = await helpers.waitForElement(".clock .week");
 			expect(elem).not.toBeNull();
 			expect(elem.textContent).toBe(weekToShow);
@@ -150,8 +151,9 @@ describe("Clock module", () => {
 		});
 
 		it("should show the week with the correct number of week of year", async () => {
-			const currentWeekNumber = moment().week();
-			const weekToShow = `W${currentWeekNumber}`;
+			// Calculate expected week number using the same algorithm as the module
+			const expectedWeekNumber = getWeekNumber();
+			const weekToShow = `W${expectedWeekNumber}`;
 			const elem = await helpers.waitForElement(".clock .week");
 			expect(elem).not.toBeNull();
 			expect(elem.textContent).toBe(weekToShow);

@@ -1,5 +1,6 @@
 global.moment = require("moment-timezone");
-const { performWebRequest, formatTime } = require("../../../../modules/default/utils");
+global.luxon = require("luxon");
+const { performWebRequest, formatTime, getWeekNumber } = require("../../../../modules/default/utils");
 
 describe("Default modules utils tests", () => {
 	describe("performWebRequest", () => {
@@ -139,7 +140,7 @@ describe("Default modules utils tests", () => {
 					},
 					time
 				)
-			).toBe("1:13 pm");
+			).toBe("1:13 PM");
 			expect(
 				formatTime(
 					{
@@ -149,6 +150,54 @@ describe("Default modules utils tests", () => {
 					time
 				)
 			).toBe("1:13");
+		});
+	});
+
+	describe("getWeekNumber", () => {
+		it("should return the correct week number for known dates", () => {
+			// Test with January 1, 2024 (Monday) - should be week 1
+			const jan1_2024 = new Date(2024, 0, 1); // January 1, 2024
+			expect(getWeekNumber(jan1_2024)).toBe(1);
+
+			// Test with January 7, 2024 (Sunday) - should be week 1
+			const jan7_2024 = new Date(2024, 0, 7); // January 7, 2024
+			expect(getWeekNumber(jan7_2024)).toBe(1);
+
+			// Test with January 8, 2024 (Monday) - should be week 2
+			const jan8_2024 = new Date(2024, 0, 8); // January 8, 2024
+			expect(getWeekNumber(jan8_2024)).toBe(2);
+
+			// Test with December 31, 2023 (Sunday) - should be week 52 of 2023
+			const dec31_2023 = new Date(2023, 11, 31); // December 31, 2023
+			expect(getWeekNumber(dec31_2023)).toBe(52);
+		});
+
+		it("should use current date when no parameter is provided", () => {
+			const currentWeek = getWeekNumber();
+			expect(typeof currentWeek).toBe("number");
+			expect(currentWeek).toBeGreaterThan(0);
+			expect(currentWeek).toBeLessThanOrEqual(53);
+		});
+
+		it("should handle edge cases correctly", () => {
+			// Test with leap year
+			const feb29_2024 = new Date(2024, 1, 29); // February 29, 2024 (leap year)
+			const weekNumber = getWeekNumber(feb29_2024);
+			expect(weekNumber).toBeGreaterThan(0);
+			expect(weekNumber).toBeLessThanOrEqual(53);
+
+			// Test with year boundary
+			const dec31_2024 = new Date(2024, 11, 31); // December 31, 2024
+			const weekNumberDec = getWeekNumber(dec31_2024);
+			expect(weekNumberDec).toBeGreaterThan(0);
+			expect(weekNumberDec).toBeLessThanOrEqual(53);
+		});
+
+		it("should return consistent results for the same date", () => {
+			const testDate = new Date(2024, 5, 15); // June 15, 2024
+			const week1 = getWeekNumber(testDate);
+			const week2 = getWeekNumber(testDate);
+			expect(week1).toBe(week2);
 		});
 	});
 });

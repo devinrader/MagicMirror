@@ -1,4 +1,4 @@
-/* global SunCalc, formatTime */
+/* global SunCalc, formatTime, getWeekNumber, luxon */
 
 Module.register("clock", {
 	// Module config defaults.
@@ -32,7 +32,7 @@ Module.register("clock", {
 	},
 	// Define required scripts.
 	getScripts () {
-		return ["moment.js", "moment-timezone.js", "suncalc.js"];
+		return ["luxon.js", "suncalc.js"];
 	},
 	// Define styles.
 	getStyles () {
@@ -43,17 +43,19 @@ Module.register("clock", {
 		Log.info(`Starting module: ${this.name}`);
 
 		// Schedule update interval.
-		this.second = moment().second();
-		this.minute = moment().minute();
+		const now = new Date();
+		this.second = now.getSeconds();
+		this.minute = now.getMinutes();
 
 		// Calculate how many ms should pass until next update depending on if seconds is displayed or not
 		const delayCalculator = (reducedSeconds) => {
 			const EXTRA_DELAY = 50; // Deliberate imperceptible delay to prevent off-by-one timekeeping errors
+			const now = new Date();
 
 			if (this.config.displaySeconds) {
-				return 1000 - moment().milliseconds() + EXTRA_DELAY;
+				return 1000 - now.getMilliseconds() + EXTRA_DELAY;
 			} else {
-				return (60 - reducedSeconds) * 1000 - moment().milliseconds() + EXTRA_DELAY;
+				return (60 - reducedSeconds) * 1000 - now.getMilliseconds() + EXTRA_DELAY;
 			}
 		};
 
@@ -64,7 +66,7 @@ Module.register("clock", {
 			if (this.config.sendNotifications) {
 				// If seconds is displayed CLOCK_SECOND-notification should be sent (but not when CLOCK_MINUTE-notification is sent)
 				if (this.config.displaySeconds) {
-					this.second = moment().second();
+					this.second = new Date().getSeconds();
 					if (this.second !== 0) {
 						this.sendNotification("CLOCK_SECOND", this.second);
 						setTimeout(notificationTimer, delayCalculator(0));
@@ -73,7 +75,7 @@ Module.register("clock", {
 				}
 
 				// If minute changed or seconds isn't displayed send CLOCK_MINUTE-notification
-				this.minute = moment().minute();
+				this.minute = new Date().getMinutes();
 				this.sendNotification("CLOCK_MINUTE", this.minute);
 			}
 
@@ -83,9 +85,6 @@ Module.register("clock", {
 		// Set the initial timeout with the amount of seconds elapsed as
 		// reducedSeconds, so it will trigger when the minute changes
 		setTimeout(notificationTimer, delayCalculator(this.second));
-
-		// Set locale.
-		moment.locale(config.language);
 	},
 	// Override dom generator.
 	getDom () {
@@ -124,24 +123,47 @@ Module.register("clock", {
 		weekWrapper.className = "week dimmed medium";
 
 		// Set content of wrappers.
-		const now = moment();
+		let now = new Date();
+		let luxonNow = null;
+
+		// Use Luxon only for timezone handling
 		if (this.config.timezone) {
-			now.tz(this.config.timezone);
+			luxonNow = luxon.DateTime.now().setZone(this.config.timezone);
+			now = luxonNow.toJSDate();
 		}
 
 		if (this.config.showDate) {
-			dateWrapper.innerHTML = now.format(this.config.dateFormat);
+			// Use Luxon for date formatting (complex format strings)
+			const dateToFormat = luxonNow || luxon.DateTime.fromJSDate(now);
+			const luxonFormat = this.convertMomentFormatToLuxon(this.config.dateFormat);
+			dateWrapper.innerHTML = dateToFormat.toFormat(luxonFormat);
 			digitalWrapper.appendChild(dateWrapper);
 		}
 
 		if (this.config.displayType !== "analog" && this.config.showTime) {
-			let hourSymbol = "HH";
-			if (this.config.timeFormat !== 24) {
-				hourSymbol = "h";
+			// Use native JavaScript for simple time formatting
+			const hours = now.getHours();
+			const minutes = now.getMinutes();
+			const seconds = now.getSeconds();
+
+			// Format hours based on 12/24 hour format
+			let displayHours;
+			if (this.config.timeFormat === 24) {
+				displayHours = hours.toString().padStart(2, "0");
+			} else {
+				displayHours = (hours % 12 || 12).toString();
 			}
 
-			hoursWrapper.innerHTML = now.format(hourSymbol);
-			minutesWrapper.innerHTML = now.format("mm");
+			// Format minutes and seconds
+			const displayMinutes = minutes.toString().padStart(2, "0");
+			const displaySeconds = seconds.toString().padStart(2, "0");
+
+			// Format AM/PM
+			const period = hours >= 12 ? "pm" : "am";
+			const displayPeriod = this.config.showPeriodUpper ? period.toUpperCase() : period;
+
+			hoursWrapper.innerHTML = displayHours;
+			minutesWrapper.innerHTML = displayMinutes;
 
 			timeWrapper.appendChild(hoursWrapper);
 			if (this.config.clockBold) {
@@ -150,16 +172,12 @@ Module.register("clock", {
 				timeWrapper.innerHTML += ":";
 			}
 			timeWrapper.appendChild(minutesWrapper);
-			secondsWrapper.innerHTML = now.format("ss");
-			if (this.config.showPeriodUpper) {
-				periodWrapper.innerHTML = now.format("A");
-			} else {
-				periodWrapper.innerHTML = now.format("a");
-			}
 			if (this.config.displaySeconds) {
+				secondsWrapper.innerHTML = displaySeconds;
 				timeWrapper.appendChild(secondsWrapper);
 			}
 			if (this.config.showPeriod && this.config.timeFormat !== 24) {
+				periodWrapper.innerHTML = displayPeriod;
 				timeWrapper.appendChild(periodWrapper);
 			}
 			digitalWrapper.appendChild(timeWrapper);
@@ -170,21 +188,24 @@ Module.register("clock", {
 		 */
 		if (this.config.showSunTimes) {
 			const sunTimes = SunCalc.getTimes(now, this.config.lat, this.config.lon);
-			const isVisible = now.isBetween(sunTimes.sunrise, sunTimes.sunset);
+			const isVisible = now >= sunTimes.sunrise && now <= sunTimes.sunset;
 			let sunWrapperInnerHTML = "";
 
 			if (this.config.showSunTimes !== "disableNextEvent") {
 				let nextEvent;
-				if (now.isBefore(sunTimes.sunrise)) {
-					nextEvent = sunTimes.sunrise;
-				} else if (now.isBefore(sunTimes.sunset)) {
-					nextEvent = sunTimes.sunset;
+				const sunriseTime = luxon.DateTime.fromJSDate(sunTimes.sunrise);
+				const sunsetTime = luxon.DateTime.fromJSDate(sunTimes.sunset);
+
+				if (now < sunriseTime) {
+					nextEvent = sunriseTime;
+				} else if (now < sunsetTime) {
+					nextEvent = sunsetTime;
 				} else {
-					const tomorrowSunTimes = SunCalc.getTimes(now.clone().add(1, "day"), this.config.lat, this.config.lon);
-					nextEvent = tomorrowSunTimes.sunrise;
+					const tomorrowSunTimes = SunCalc.getTimes(now.plus({ days: 1 }).toJSDate(), this.config.lat, this.config.lon);
+					nextEvent = luxon.DateTime.fromJSDate(tomorrowSunTimes.sunrise);
 				}
-				const untilNextEvent = moment.duration(moment(nextEvent).diff(now));
-				const untilNextEventString = `${untilNextEvent.hours()}h ${untilNextEvent.minutes()}m`;
+				const untilNextEvent = nextEvent.diff(now, ["hours", "minutes"]);
+				const untilNextEventString = `${Math.floor(untilNextEvent.hours)}h ${Math.floor(untilNextEvent.minutes)}m`;
 
 				sunWrapperInnerHTML = `<span class="${isVisible ? "bright" : ""}"><i class="fas fa-sun" aria-hidden="true"></i> ${untilNextEventString}</span>`;
 			}
@@ -200,17 +221,19 @@ Module.register("clock", {
 		 * Create wrappers for Moon Times, only if specified in config
 		 */
 		if (this.config.showMoonTimes) {
-			const moonIllumination = SunCalc.getMoonIllumination(now.toDate());
+			const moonIllumination = SunCalc.getMoonIllumination(now);
 			const moonTimes = SunCalc.getMoonTimes(now, this.config.lat, this.config.lon);
 			const moonRise = moonTimes.rise;
 			let moonSet;
-			if (moment(moonTimes.set).isAfter(moonTimes.rise)) {
+			if (moonTimes.set && moonTimes.rise && moonTimes.set > moonTimes.rise) {
 				moonSet = moonTimes.set;
 			} else {
-				const nextMoonTimes = SunCalc.getMoonTimes(now.clone().add(1, "day"), this.config.lat, this.config.lon);
+				// Add one day using native JavaScript
+				const nextDay = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+				const nextMoonTimes = SunCalc.getMoonTimes(nextDay, this.config.lat, this.config.lon);
 				moonSet = nextMoonTimes.set;
 			}
-			const isVisible = now.isBetween(moonRise, moonSet) || moonTimes.alwaysUp === true;
+			const isVisible = (moonRise && moonSet && now >= luxon.DateTime.fromJSDate(moonRise) && now <= luxon.DateTime.fromJSDate(moonSet)) || moonTimes.alwaysUp === true;
 			const showFraction = ["both", "percent"].includes(this.config.showMoonTimes);
 			const showUnicode = ["both", "phase"].includes(this.config.showMoonTimes);
 			const illuminatedFractionString = `${Math.round(moonIllumination.fraction * 100)}%`;
@@ -224,10 +247,11 @@ Module.register("clock", {
 		}
 
 		if (this.config.showWeek) {
+			const weekNumber = getWeekNumber(now);
 			if (this.config.showWeek === "short") {
-				weekWrapper.innerHTML = this.translate("WEEK_SHORT", { weekNumber: now.week() });
+				weekWrapper.innerHTML = this.translate("WEEK_SHORT", { weekNumber: weekNumber });
 			} else {
-				weekWrapper.innerHTML = this.translate("WEEK", { weekNumber: now.week() });
+				weekWrapper.innerHTML = this.translate("WEEK", { weekNumber: weekNumber });
 			}
 
 			digitalWrapper.appendChild(weekWrapper);
@@ -240,12 +264,10 @@ Module.register("clock", {
 			// If it isn't 'digital', then an 'analog' clock was also requested
 
 			// Calculate the degree offset for each hand of the clock
-			if (this.config.timezone) {
-				now.tz(this.config.timezone);
-			}
-			const second = now.seconds() * 6,
-				minute = now.minute() * 6 + second / 60,
-				hour = ((now.hours() % 12) / 12) * 360 + 90 + minute / 12;
+			// Use the same time values we already calculated
+			const second = now.getSeconds() * 6,
+				minute = now.getMinutes() * 6 + second / 60,
+				hour = ((now.getHours() % 12) / 12) * 360 + 90 + minute / 12;
 
 			// Create wrappers
 			analogWrapper.style.width = this.config.analogSize;
@@ -295,7 +317,9 @@ Module.register("clock", {
 			// Display only an analog clock
 			if (this.config.showDate) {
 				// Add date to the analog clock
-				dateWrapper.innerHTML = now.format(this.config.dateFormat);
+				const dateToFormat = luxonNow || luxon.DateTime.fromJSDate(now);
+				const luxonFormat = this.convertMomentFormatToLuxon(this.config.dateFormat);
+				dateWrapper.innerHTML = dateToFormat.toFormat(luxonFormat);
 				wrapper.appendChild(dateWrapper);
 			}
 			if (this.config.analogShowDate === "bottom") {
@@ -314,5 +338,43 @@ Module.register("clock", {
 
 		// Return the wrapper to the dom.
 		return wrapper;
+	},
+
+	// Helper method to convert moment format strings to Luxon format strings
+	convertMomentFormatToLuxon (momentFormat) {
+		// Common moment.js to Luxon format conversions
+		const formatMap = {
+			YYYY: "yyyy",
+			YY: "yy",
+			MMMM: "MMMM",
+			MMM: "MMM",
+			MM: "MM",
+			M: "M",
+			DD: "dd",
+			D: "d",
+			dddd: "cccc",
+			ddd: "ccc",
+			dd: "EE",
+			d: "E",
+			HH: "HH",
+			H: "H",
+			hh: "hh",
+			h: "h",
+			mm: "mm",
+			m: "m",
+			ss: "ss",
+			s: "s",
+			a: "a",
+			A: "a",
+			LL: "MMMM d, yyyy"
+		};
+
+		let luxonFormat = momentFormat;
+		for (const [momentToken, luxonToken] of Object.entries(formatMap)) {
+			luxonFormat = luxonFormat.replace(new RegExp(momentToken, "g"), luxonToken);
+		}
+		return luxonFormat;
 	}
+
+
 });
