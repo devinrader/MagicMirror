@@ -17,6 +17,8 @@ Module.register("clock", {
 		showWeek: false, // options: true, false, 'short'
 		dateFormat: "dddd, LL",
 		sendNotifications: false,
+		sendHourNotifications: false,
+		sendDateNotifications: false,
 
 		/* specific to the analog clock */
 		analogSize: "200px",
@@ -42,10 +44,23 @@ Module.register("clock", {
 	start () {
 		Log.info(`Starting module: ${this.name}`);
 
+		// Log notification configuration
+		if (this.config.sendHourNotifications) {
+			Log.info("CLOCK_HOUR notifications enabled");
+		}
+		if (this.config.sendDateNotifications) {
+			Log.info("CLOCK_DATE notifications enabled");
+		}
+		if (this.config.timezone) {
+			Log.info(`Clock timezone: ${this.config.timezone}`);
+		}
+
 		// Schedule update interval.
 		const now = new Date();
 		this.second = now.getSeconds();
 		this.minute = now.getMinutes();
+		this.hour = now.getHours();
+		this.date = now.toDateString();
 
 		// Calculate how many ms should pass until next update depending on if seconds is displayed or not
 		const delayCalculator = (reducedSeconds) => {
@@ -76,7 +91,47 @@ Module.register("clock", {
 
 				// If minute changed or seconds isn't displayed send CLOCK_MINUTE-notification
 				this.minute = new Date().getMinutes();
+				Log.info(`CLOCK_MINUTE notification: ${this.minute}`);
 				this.sendNotification("CLOCK_MINUTE", this.minute);
+			}
+
+			// Check for hour change and send CLOCK_HOUR notification if enabled
+			if (this.config.sendHourNotifications) {
+				const currentTime = this.getCurrentTime();
+				const currentHour = currentTime.localDateTime.getHours();
+
+				if (this.hour !== currentHour) {
+					this.hour = currentHour;
+
+					// Calculate 12-hour format
+					const hour12 = currentHour === 0 ? 12 : (currentHour > 12 ? currentHour - 12 : currentHour);
+
+					Log.info(`CLOCK_HOUR notification: ${currentHour}:00 (24h) / ${hour12}:00 (12h)`);
+
+					this.sendNotification("CLOCK_HOUR", {
+						hour24: currentHour,
+						hour12: hour12,
+						localDateTime: currentTime.localDateTime,
+						utcDateTime: currentTime.utcDateTime
+					});
+				}
+			}
+
+			// Check for date change and send CLOCK_DATE notification if enabled
+			if (this.config.sendDateNotifications) {
+				const currentTime = this.getCurrentTime();
+				const currentDate = currentTime.localDateTime.toDateString();
+
+				if (this.date !== currentDate) {
+					this.date = currentDate;
+
+					Log.info(`CLOCK_DATE notification: ${currentDate} (Local: ${currentTime.localDateTime.toISOString()}, UTC: ${currentTime.utcDateTime.toISOString()})`);
+
+					this.sendNotification("CLOCK_DATE", {
+						localDateTime: currentTime.localDateTime,
+						utcDateTime: currentTime.utcDateTime
+					});
+				}
 			}
 
 			setTimeout(notificationTimer, delayCalculator(0));
@@ -85,6 +140,26 @@ Module.register("clock", {
 		// Set the initial timeout with the amount of seconds elapsed as
 		// reducedSeconds, so it will trigger when the minute changes
 		setTimeout(notificationTimer, delayCalculator(this.second));
+	},
+
+	// Helper method to get timezone-aware current time
+	getCurrentTime () {
+		let now = new Date();
+		let luxonNow = null;
+
+		// Use clock config timezone if set, otherwise use system timezone
+		if (this.config.timezone) {
+			luxonNow = luxon.DateTime.now().setZone(this.config.timezone);
+			now = luxonNow.toJSDate();
+		} else {
+			luxonNow = luxon.DateTime.now();
+		}
+
+		return {
+			localDateTime: now,
+			utcDateTime: luxon.DateTime.now().toUTC().toJSDate(),
+			luxonDateTime: luxonNow
+		};
 	},
 	// Override dom generator.
 	getDom () {
@@ -188,7 +263,8 @@ Module.register("clock", {
 		 */
 		if (this.config.showSunTimes) {
 			const sunTimes = SunCalc.getTimes(now, this.config.lat, this.config.lon);
-			const isVisible = now >= sunTimes.sunrise && now <= sunTimes.sunset;
+			const currentLuxonTime = luxonNow || luxon.DateTime.fromJSDate(now);
+			const isVisible = currentLuxonTime >= luxon.DateTime.fromJSDate(sunTimes.sunrise) && currentLuxonTime <= luxon.DateTime.fromJSDate(sunTimes.sunset);
 			let sunWrapperInnerHTML = "";
 
 			if (this.config.showSunTimes !== "disableNextEvent") {
@@ -196,15 +272,15 @@ Module.register("clock", {
 				const sunriseTime = luxon.DateTime.fromJSDate(sunTimes.sunrise);
 				const sunsetTime = luxon.DateTime.fromJSDate(sunTimes.sunset);
 
-				if (now < sunriseTime) {
+				if (currentLuxonTime < sunriseTime) {
 					nextEvent = sunriseTime;
-				} else if (now < sunsetTime) {
+				} else if (currentLuxonTime < sunsetTime) {
 					nextEvent = sunsetTime;
 				} else {
-					const tomorrowSunTimes = SunCalc.getTimes(now.plus({ days: 1 }).toJSDate(), this.config.lat, this.config.lon);
+					const tomorrowSunTimes = SunCalc.getTimes(currentLuxonTime.plus({ days: 1 }).toJSDate(), this.config.lat, this.config.lon);
 					nextEvent = luxon.DateTime.fromJSDate(tomorrowSunTimes.sunrise);
 				}
-				const untilNextEvent = nextEvent.diff(now, ["hours", "minutes"]);
+				const untilNextEvent = nextEvent.diff(currentLuxonTime, ["hours", "minutes"]);
 				const untilNextEventString = `${Math.floor(untilNextEvent.hours)}h ${Math.floor(untilNextEvent.minutes)}m`;
 
 				sunWrapperInnerHTML = `<span class="${isVisible ? "bright" : ""}"><i class="fas fa-sun" aria-hidden="true"></i> ${untilNextEventString}</span>`;
